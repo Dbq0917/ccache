@@ -40,75 +40,80 @@ func (b *layeredBucket[T]) getSecondaryBucket(primary string) *bucket[T] {
 
 func (b *layeredBucket[T]) set(primary, secondary string, value T, duration time.Duration, track bool) (*Item[T], *Item[T]) {
 	b.Lock()
+	defer b.Unlock()
 	bkt, exists := b.buckets[primary]
 	if !exists {
 		bkt = &bucket[T]{lookup: make(map[string]*Item[T])}
 		b.buckets[primary] = bkt
 	}
-	b.Unlock()
 	item, existing := bkt.set(secondary, value, duration, track)
 	item.group = primary
 	return item, existing
 }
 
 func (b *layeredBucket[T]) remove(primary, secondary string) *Item[T] {
-	b.RLock()
+	b.Lock()
+	defer b.Unlock()
 	bucket, exists := b.buckets[primary]
-	b.RUnlock()
 	if !exists {
 		return nil
 	}
-	return bucket.remove(secondary)
+	item := bucket.remove(secondary)
+	b.reclaimEmptySecondaryBucket(primary, bucket)
+	return item
 }
 
 func (b *layeredBucket[T]) delete(primary, secondary string) {
-	b.RLock()
+	b.Lock()
+	defer b.Unlock()
 	bucket, exists := b.buckets[primary]
-	b.RUnlock()
 	if !exists {
 		return
 	}
 	bucket.delete(secondary)
+	b.reclaimEmptySecondaryBucket(primary, bucket)
 }
 
 func (b *layeredBucket[T]) deletePrefix(primary, prefix string, deletables chan *Item[T]) int {
-	b.RLock()
+	b.Lock()
+	defer b.Unlock()
 	bucket, exists := b.buckets[primary]
-	b.RUnlock()
 	if !exists {
 		return 0
 	}
-	return bucket.deletePrefix(prefix, deletables)
+	removed := bucket.deletePrefix(prefix, deletables)
+	b.reclaimEmptySecondaryBucket(primary, bucket)
+	return removed
 }
 
 func (b *layeredBucket[T]) deleteFunc(primary string, matches func(key string, item *Item[T]) bool, deletables chan *Item[T]) int {
-	b.RLock()
+	b.Lock()
+	defer b.Unlock()
 	bucket, exists := b.buckets[primary]
-	b.RUnlock()
 	if !exists {
 		return 0
 	}
-	return bucket.deleteFunc(matches, deletables)
+	removed := bucket.deleteFunc(matches, deletables)
+	b.reclaimEmptySecondaryBucket(primary, bucket)
+	return removed
 }
 
 func (b *layeredBucket[T]) deleteAll(primary string, deletables chan *Item[T]) bool {
-	b.RLock()
+	b.Lock()
+	defer b.Unlock()
 	bucket, exists := b.buckets[primary]
-	b.RUnlock()
 	if !exists {
 		return false
 	}
 
 	bucket.Lock()
-	defer bucket.Unlock()
-
-	if l := len(bucket.lookup); l == 0 {
-		return false
-	}
 	for key, item := range bucket.lookup {
 		delete(bucket.lookup, key)
 		deletables <- item
 	}
+	bucket.Unlock()
+
+	b.reclaimEmptySecondaryBucket(primary, bucket)
 	return true
 }
 
@@ -127,4 +132,18 @@ func (b *layeredBucket[T]) clear() {
 		bucket.clear()
 	}
 	b.buckets = make(map[string]*bucket[T])
+}
+
+// reclaimEmptySecondaryBucket detaches an empty secondary bucket from the
+// primary map. The emptiness check and the detachment run under the layered
+// bucket's write lock, so no writer can re-populate the bucket in between. Only
+// the secondary bucket currently registered for the given primary key is
+// ever removed.
+func (b *layeredBucket[T]) reclaimEmptySecondaryBucket(primary string, bucket *bucket[T]) {
+	if len(bucket.lookup) != 0 {
+		return
+	}
+	if current, exists := b.buckets[primary]; exists && current == bucket {
+		delete(b.buckets, primary)
+	}
 }

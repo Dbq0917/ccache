@@ -3,25 +3,21 @@ package ccache
 import "time"
 
 type SecondaryCache[T any] struct {
-	bucket *bucket[T]
-	pCache *LayeredCache[T]
+	primary string
+	pCache  *LayeredCache[T]
 }
 
 // Get the secondary key.
 // The semantics are the same as for LayeredCache.Get
 func (s *SecondaryCache[T]) Get(secondary string) *Item[T] {
-	return s.bucket.get(secondary)
+	return s.pCache.GetWithoutPromote(s.primary, secondary)
 }
 
 // Set the secondary key to a value.
 // The semantics are the same as for LayeredCache.Set
 func (s *SecondaryCache[T]) Set(secondary string, value T, duration time.Duration) *Item[T] {
-	item, existing := s.bucket.set(secondary, value, duration, false)
-	if existing != nil {
-		s.pCache.deletables <- existing
-	}
-	s.pCache.promote(item)
-	return item
+	s.pCache.Set(s.primary, secondary, value, duration)
+	return s.pCache.GetWithoutPromote(s.primary, secondary)
 }
 
 // Fetch or set a secondary key.
@@ -41,12 +37,7 @@ func (s *SecondaryCache[T]) Fetch(secondary string, duration time.Duration, fetc
 // Delete a secondary key.
 // The semantics are the same as for LayeredCache.Delete
 func (s *SecondaryCache[T]) Delete(secondary string) bool {
-	item := s.bucket.remove(secondary)
-	if item != nil {
-		s.pCache.deletables <- item
-		return true
-	}
-	return false
+	return s.pCache.Delete(s.primary, secondary)
 }
 
 // Replace a secondary key.
