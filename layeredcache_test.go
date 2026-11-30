@@ -318,6 +318,28 @@ func Test_LayeredCache_RemovesOldestItemWhenFull(t *testing.T) {
 	assert.Equal(t, onDeleteFnCalled, true)
 }
 
+func Test_LayeredCacheOverwriteSameKeyStaysReadable(t *testing.T) {
+	for round := 0; round < 10; round++ {
+		cache := Layered(Configure[int]().MaxSize(12).PercentToPrune(10).DeleteBuffer(20).PromoteBuffer(1))
+		for i := 0; i < 12; i++ {
+			cache.Set("group", strconv.Itoa(i), i, time.Minute)
+		}
+		for i := 0; i < 10; i++ {
+			value := round*10 + i
+			cache.Set("group", "0", value, time.Minute)
+			time.Sleep(time.Millisecond)
+			item := cache.Get("group", "0")
+			if item == nil {
+				t.Fatalf("missing on round %d iteration %d: size=%d count=%d", round, i, cache.GetSize(), cache.ItemCount())
+			}
+			if item.Value() != value {
+				t.Fatalf("stale value %d on round %d iteration %d", item.Value(), round, i)
+			}
+		}
+		cache.Stop()
+	}
+}
+
 func Test_LayeredCache_ResizeOnTheFly(t *testing.T) {
 	cache := Layered(Configure[int]().MaxSize(9).PercentToPrune(1))
 	defer cache.Stop()

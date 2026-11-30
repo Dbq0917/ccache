@@ -302,6 +302,28 @@ func Test_CacheRemovesOldestItemWhenFull(t *testing.T) {
 	assert.Equal(t, cache.ItemCount(), 5)
 }
 
+func Test_CacheOverwriteSameKeyStaysReadable(t *testing.T) {
+	for round := 0; round < 10; round++ {
+		cache := New(Configure[int]().MaxSize(12).PercentToPrune(10).DeleteBuffer(20).PromoteBuffer(1))
+		for i := 0; i < 12; i++ {
+			cache.Set(strconv.Itoa(i), i, time.Minute)
+		}
+		for i := 0; i < 10; i++ {
+			value := round*10 + i
+			cache.Set("0", value, time.Minute)
+			time.Sleep(time.Millisecond)
+			item := cache.Get("0")
+			if item == nil {
+				t.Fatalf("missing on round %d iteration %d: size=%d count=%d", round, i, cache.GetSize(), cache.ItemCount())
+			}
+			if item.Value() != value {
+				t.Fatalf("stale value %d on round %d iteration %d", item.Value(), round, i)
+			}
+		}
+		cache.Stop()
+	}
+}
+
 func Test_CacheRemovesOldestItemWhenFullBySizer(t *testing.T) {
 	cache := New(Configure[*SizedItem]().MaxSize(50).PercentToPrune(15))
 	defer cache.Stop()

@@ -46,9 +46,7 @@ func (b *layeredBucket[T]) set(primary, secondary string, value T, duration time
 		b.buckets[primary] = bkt
 	}
 	b.Unlock()
-	item, existing := bkt.set(secondary, value, duration, track)
-	item.group = primary
-	return item, existing
+	return bkt.setWithGroup(secondary, primary, value, duration, track)
 }
 
 func (b *layeredBucket[T]) remove(primary, secondary string) *Item[T] {
@@ -69,6 +67,16 @@ func (b *layeredBucket[T]) delete(primary, secondary string) {
 		return
 	}
 	bucket.delete(secondary)
+}
+
+func (b *layeredBucket[T]) deleteItem(primary string, item *Item[T]) bool {
+	b.RLock()
+	bucket, exists := b.buckets[primary]
+	b.RUnlock()
+	if !exists {
+		return false
+	}
+	return bucket.deleteItem(item)
 }
 
 func (b *layeredBucket[T]) deletePrefix(primary, prefix string, deletables chan *Item[T]) int {

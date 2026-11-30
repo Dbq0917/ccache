@@ -349,6 +349,12 @@ func (c *Cache[T]) doPromote(item *Item[T]) bool {
 		return false
 	}
 
+	// the item may have been replaced or deleted while its promotion was queued
+	if c.bucket(item.key).get(item.key) != item {
+		item.promotions = -2
+		return false
+	}
+
 	if item.inList {
 		if item.shouldPromote(c.getsPerPromote) {
 			c.list.MoveToFront(item)
@@ -375,7 +381,7 @@ func (c *Cache[T]) gc() int {
 		}
 		prev := item.prev
 		if !c.tracking || atomic.LoadInt32(&item.refCount) == 0 {
-			c.bucket(item.key).delete(item.key)
+			c.bucket(item.key).deleteItem(item)
 			itemSize := item.size
 			c.size -= itemSize
 			prunedSize += itemSize

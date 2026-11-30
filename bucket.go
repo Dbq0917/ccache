@@ -84,8 +84,13 @@ func (b *bucket[T]) setnx2(key string, f func() T, duration time.Duration, track
 }
 
 func (b *bucket[T]) set(key string, value T, duration time.Duration, track bool) (*Item[T], *Item[T]) {
+	return b.setWithGroup(key, "", value, duration, track)
+}
+
+func (b *bucket[T]) setWithGroup(key, group string, value T, duration time.Duration, track bool) (*Item[T], *Item[T]) {
 	expires := time.Now().Add(duration).UnixNano()
 	item := newItem(key, value, expires, track)
+	item.group = group
 	b.Lock()
 	existing := b.lookup[key]
 	b.lookup[key] = item
@@ -105,6 +110,16 @@ func (b *bucket[T]) delete(key string) {
 	b.Lock()
 	delete(b.lookup, key)
 	b.Unlock()
+}
+
+func (b *bucket[T]) deleteItem(item *Item[T]) bool {
+	b.Lock()
+	defer b.Unlock()
+	if b.lookup[item.key] != item {
+		return false
+	}
+	delete(b.lookup, item.key)
+	return true
 }
 
 // This is an expensive operation, so we do what we can to optimize it and limit
@@ -139,11 +154,15 @@ func (b *bucket[T]) deleteFunc(matches func(key string, item *Item[T]) bool, del
 	}
 
 	b.Lock()
+	removed := 0
 	for _, item := range items {
-		delete(lookup, item.key)
+		if lookup[item.key] == item {
+			delete(lookup, item.key)
+			removed++
+		}
 	}
 	b.Unlock()
-	return len(items)
+	return removed
 }
 
 func (b *bucket[T]) deletePrefix(prefix string, deletables chan *Item[T]) int {
